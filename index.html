@@ -66,6 +66,7 @@
         <button class="nav-link" data-view="my-reports"><span>▤</span> My reports <b id="myReportCount">0</b></button>
         <button class="nav-link" data-view="claims"><span>◇</span> My claims</button>
         <button class="nav-link" data-view="matches"><span>⌁</span> Possible matches</button>
+        <button class="nav-link" data-view="community"><span>♧</span> Community members</button>
       </nav>
       <div class="sidebar-bottom">
         <div class="safety-card"><span class="safety-symbol">✳</span><strong>Keep it safe</strong><p>Protect personal details and verify ownership privately.</p><button class="text-button" id="safetyOpenBtn">Safety guide →</button></div>
@@ -109,6 +110,17 @@
       <section id="claimsView" class="page-view hidden">
         <div class="page-heading"><div><span class="eyebrow">FOLLOW THE RETURN</span><h1>My claims</h1><p class="lead">Track the claims you've submitted or received for your found-item reports.</p></div></div>
         <div id="claimsList" class="stack-list"></div><div id="claimsEmpty" class="empty-state hidden">No claims yet. If you recognise a found item, open its report to submit a claim.</div>
+      </section>
+
+      <section id="communityView" class="page-view hidden">
+        <div class="page-heading"><div><span class="eyebrow">LOOK OUT FOR EACH OTHER</span><h1>Community members</h1><p class="lead">Meet the people helping belongings find their way home.</p></div></div>
+        <div class="toolbar"><div class="search-box"><span>⌕</span><input id="memberSearch" type="search" placeholder="Search members by name"></div></div>
+        <div id="communityMembers" class="member-grid"></div><div id="communityEmpty" class="empty-state hidden">No members found. Try another name.</div>
+      </section>
+
+      <section id="publicProfileView" class="page-view hidden">
+        <button class="quiet-button" id="backToCommunity">← Back to community</button>
+        <div id="publicProfileContent"></div>
       </section>
 
       <section id="matchesView" class="page-view hidden">
@@ -157,7 +169,7 @@
   </div>
 
   <div class="modal-backdrop hidden" id="profileModal">
-    <section class="modal" role="dialog" aria-modal="true" aria-labelledby="profileTitle"><div class="modal-heading"><div><span class="eyebrow">YOUR ACCOUNT</span><h2 id="profileTitle">Profile</h2></div><button class="close-button" data-close="profileModal">×</button></div><form id="profileForm"><label for="profileNameInput">Display name</label><input id="profileNameInput" maxlength="60" required><button class="primary-button full" type="submit">Save profile</button></form></section>
+    <section class="modal" role="dialog" aria-modal="true" aria-labelledby="profileTitle"><div class="modal-heading"><div><span class="eyebrow">YOUR ACCOUNT</span><h2 id="profileTitle">Profile</h2></div><button class="close-button" data-close="profileModal">×</button></div><form id="profileForm"><label for="profileNameInput">Display name</label><input id="profileNameInput" maxlength="60" required><label for="profileBioInput">About you <small>Optional, max 160 characters</small></label><textarea id="profileBioInput" maxlength="160" rows="3" placeholder="A little about yourself..."></textarea><label for="profileAvatarInput">Profile picture <small>JPG, PNG or WebP, max 3 MB</small></label><input id="profileAvatarInput" type="file" accept="image/jpeg,image/png,image/webp"><p class="upload-help">Use a picture of yourself or an avatar you have permission to use. Avoid IDs and private information.</p><label class="profile-visibility"><input id="profileDiscoverableInput" type="checkbox"> Show my profile in the members directory</label><button class="primary-button full" type="submit">Save profile</button></form></section>
   </div>
 </body>
 </html>

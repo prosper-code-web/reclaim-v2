@@ -15,6 +15,8 @@
   let currentProfile = null;
   let reports = [];
   let claims = [];
+  let memberProfiles = [];
+  let activePublicProfile = null;
   let homeFilter = "all";
   let browseFilter = "all";
   let selectedReport = null;
@@ -57,8 +59,8 @@
     const name = currentProfile?.display_name || currentUser?.email?.split("@")[0] || "Member";
     $("sidebarName").textContent = currentUser ? name : "Guest visitor";
     $("sidebarEmail").textContent = currentUser?.email || "Browsing publicly";
-    $("sidebarAvatar").textContent = name.trim().charAt(0).toUpperCase();
-    $("profileBtn").textContent = name.trim().charAt(0).toUpperCase();
+    setAvatarElement($("sidebarAvatar"), currentProfile?.avatar_url, name);
+    setAvatarElement($("profileBtn"), currentProfile?.avatar_url, name);
     $("profileBtn").classList.toggle("hidden", !currentUser);
     $("accountAction").classList.toggle("hidden", !!currentUser);
   }
@@ -72,12 +74,37 @@
     return message;
   }
 
+  function setAvatarElement(element, url, name = "Member") {
+    if (!element) return;
+    element.textContent = name.trim().charAt(0).toUpperCase() || "M";
+    element.style.backgroundImage = "";
+    element.classList.remove("has-photo");
+    if (url) { element.style.backgroundImage = `url("${url}")`; element.classList.add("has-photo"); element.textContent = ""; }
+  }
+
+  async function avatarUrl(path) {
+    if (!path || !client) return "";
+    const { data, error } = await client.storage.from("profile-avatars").createSignedUrl(path, 3600);
+    if (error) return "";
+    return data.signedUrl;
+  }
+
   async function loadProfile() {
     if (!client || !currentUser) return;
     const { data, error } = await client.from("profiles")
-      .select("id, display_name").eq("id", currentUser.id).maybeSingle();
+      .select("id, display_name, bio, avatar_path, is_discoverable, created_at").eq("id", currentUser.id).maybeSingle();
     if (error) throw error;
     currentProfile = data;
+    if (currentProfile) currentProfile.avatar_url = await avatarUrl(currentProfile.avatar_path);
+  }
+
+  async function loadCommunity() {
+    if (!client || !currentUser) { memberProfiles = []; return; }
+    const { data, error } = await client.from("profiles")
+      .select("id, display_name, bio, avatar_path, created_at")
+      .eq("is_discoverable", true).order("created_at", { ascending: false });
+    if (error) throw error;
+    memberProfiles = await Promise.all((data || []).map(async profile => ({...profile, avatar_url: await avatarUrl(profile.avatar_path)})));
   }
 
   async function loadReports() {
@@ -102,6 +129,7 @@
   async function refreshData() {
     try {
       await loadProfile();
+      await loadCommunity();
       await loadReports();
       await loadClaims();
       renderAll();
@@ -178,6 +206,9 @@
   $("profileBtn").addEventListener("click", () => {
     if (!currentUser) return showAuth(), showAuthTab("signin");
     $("profileNameInput").value = currentProfile?.display_name || "";
+    $("profileBioInput").value = currentProfile?.bio || "";
+    $("profileDiscoverableInput").checked = currentProfile?.is_discoverable !== false;
+    $("profileAvatarInput").value = "";
     openModal("profileModal");
   });
 
@@ -185,11 +216,26 @@
     event.preventDefault();
     if (!client || !currentUser) return;
     const display_name = $("profileNameInput").value.trim();
-    const { error } = await client.from("profiles").upsert({
-      id: currentUser.id, display_name, updated_at: new Date().toISOString()
-    });
-    if (error) return toast(friendlyError(error));
-    currentProfile = { id: currentUser.id, display_name };
+    const bio = $("profileBioInput").value.trim();
+    const is_discoverable = $("profileDiscoverableInput").checked;
+    const file = $("profileAvatarInput").files[0];
+    let avatar_path = currentProfile?.avatar_path || null;
+    try {
+      if (file) {
+        if (file.size > 3 * 1024 * 1024) throw new Error("Choose a profile picture smaller than 3 MB.");
+        if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) throw new Error("Use a JPG, PNG or WebP image.");
+        const ext = file.type === "image/png" ? "png" : file.type === "image/webp" ? "webp" : "jpg";
+        const nextPath = `${currentUser.id}/${crypto.randomUUID()}.${ext}`;
+        const { error: uploadError } = await client.storage.from("profile-avatars").upload(nextPath, file, { upsert: false, contentType: file.type });
+        if (uploadError) throw uploadError;
+        avatar_path = nextPath;
+      }
+      const { error } = await client.from("profiles").upsert({ id: currentUser.id, display_name, bio, avatar_path, is_discoverable, updated_at: new Date().toISOString() });
+      if (error) throw error;
+      if (file && currentProfile?.avatar_path && currentProfile.avatar_path !== avatar_path) await client.storage.from("profile-avatars").remove([currentProfile.avatar_path]);
+    } catch (error) { return toast(friendlyError(error)); }
+    currentProfile = { ...currentProfile, id: currentUser.id, display_name, bio, avatar_path, is_discoverable, avatar_url: await avatarUrl(avatar_path) };
+    await loadCommunity();
     showApp();
     closeModal("profileModal");
     toast("Profile updated.");
@@ -209,23 +255,26 @@
   });
 
   function navigate(view) {
-    const views = ["home", "browse", "my-reports", "claims", "matches"];
+    const views = ["home", "browse", "my-reports", "claims", "matches", "community", "publicProfile"];
     views.forEach(v => $(v + "View").classList.toggle("hidden", v !== view));
     document.querySelectorAll(".nav-link").forEach(b => b.classList.toggle("active", b.dataset.view === view));
     $("pageCrumb").textContent = ({
       home: "Discover", browse: "Browse reports", "my-reports": "My reports",
-      claims: "My claims", matches: "Possible matches"
+      claims: "My claims", matches: "Possible matches", community: "Community members", publicProfile: "Member profile"
     })[view] || "Discover";
     $("sidebar").classList.remove("open");
     if (view === "my-reports") renderMyReports();
     if (view === "claims") renderClaims();
     if (view === "matches") renderMatches();
+    if (view === "community") renderCommunity();
   }
   document.querySelectorAll("[data-view]").forEach(b => b.addEventListener("click", () => navigate(b.dataset.view)));
   document.querySelectorAll("[data-view-link]").forEach(b => b.addEventListener("click", e => { e.preventDefault(); navigate(b.dataset.viewLink); }));
   document.querySelectorAll("[data-go]").forEach(b => b.addEventListener("click", () => navigate(b.dataset.go)));
   $("menuBtn").addEventListener("click", () => $("sidebar").classList.toggle("open"));
   $("safetyOpenBtn").addEventListener("click", () => openModal("safetyModal"));
+  $("memberSearch").addEventListener("input", renderCommunity);
+  $("backToCommunity").addEventListener("click", () => navigate("community"));
 
   // Report creation and image storage
   let reportType = "lost";
@@ -283,6 +332,7 @@
       closeModal("reportModal");
       $("reportForm").reset();
       await loadReports();
+      await loadCommunity();
       renderAll();
       navigate("my-reports");
       toast("Your report is now on the community board.");
@@ -385,12 +435,31 @@
     $("matchesEmpty").classList.toggle("hidden", pairs.length > 0);
     $("matchesList").querySelectorAll("[data-match-id]").forEach(b => b.addEventListener("click", () => showDetail(b.dataset.matchId)));
   }
+  function renderCommunity() {
+    const q = ($("memberSearch").value || "").trim().toLowerCase();
+    const people = memberProfiles.filter(p => (p.display_name || "").toLowerCase().includes(q));
+    $("communityMembers").innerHTML = people.map(p => `<button class="member-card" data-member-id="${escapeHTML(p.id)}"><span class="member-avatar ${p.avatar_url ? "has-photo" : ""}" style="${p.avatar_url ? `background-image:url('${escapeHTML(p.avatar_url)}')` : ""}">${p.avatar_url ? "" : escapeHTML((p.display_name || "M").charAt(0).toUpperCase())}</span><strong>${escapeHTML(p.display_name || "Community member")}</strong><small>Reclaim member</small></button>`).join("");
+    $("communityEmpty").classList.toggle("hidden", people.length > 0);
+    $("communityMembers").querySelectorAll("[data-member-id]").forEach(b => b.addEventListener("click", () => openPublicProfile(b.dataset.memberId)));
+  }
+
+  function openPublicProfile(id) {
+    const person = memberProfiles.find(p => p.id === id);
+    if (!person || !currentUser) return;
+    activePublicProfile = person;
+    const personReports = reports.filter(r => r.user_id === id && r.status === "open");
+    $("publicProfileContent").innerHTML = `<section class="public-profile-card"><div class="public-profile-top"><span class="member-avatar large ${person.avatar_url ? "has-photo" : ""}" style="${person.avatar_url ? `background-image:url('${escapeHTML(person.avatar_url)}')` : ""}">${person.avatar_url ? "" : escapeHTML((person.display_name || "M").charAt(0).toUpperCase())}</span><div><span class="eyebrow">RECLAIM COMMUNITY MEMBER</span><h1>${escapeHTML(person.display_name || "Community member")}</h1><p>${person.created_at ? `Member since ${new Date(person.created_at).toLocaleDateString()}` : "Community member"}</p></div></div><p class="member-bio">${escapeHTML(person.bio || "This member hasn't added a bio yet.")}</p></section><div class="section-heading"><div><span class="eyebrow">COMMUNITY ACTIVITY</span><h2>Public reports</h2></div><span class="result-count">${personReports.length} open reports</span></div><div class="report-grid">${personReports.map(card).join("")}</div>${personReports.length ? "" : `<div class="empty-state">No open reports from this member right now.</div>`}`;
+    navigate("publicProfile");
+    bindCards($("publicProfileContent"));
+  }
+
   function renderAll() {
     renderHome();
     renderBrowse();
     renderMyReports();
     renderClaims();
     renderMatches();
+    renderCommunity();
   }
 
   // Report detail and private claim workflow
